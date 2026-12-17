@@ -2,6 +2,27 @@ name: Make slideshow
 
 on:
   workflow_dispatch:
+    inputs:
+      orientation:
+        description: Video shape
+        type: choice
+        default: widescreen
+        options: [widescreen, vertical, square]
+      background:
+        description: Space around photos
+        type: choice
+        default: blur
+        options: [blur, black, crop]
+      transition:
+        description: Transition
+        type: choice
+        default: crossfade
+        options: [crossfade, fade-to-black, none]
+      transition_seconds:
+        description: Transition length in seconds
+        type: choice
+        default: "1.0"
+        options: ["0.5", "1.0", "2.0"]
 
 permissions:
   contents: read
@@ -28,11 +49,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
 
-      - name: Prepare photos
+      - name: Make video
+        env:
+          ORIENTATION: ${{ inputs.orientation }}
+          BACKGROUND: ${{ inputs.background }}
+          TRANSITION: ${{ inputs.transition }}
+          FADE: ${{ inputs.transition_seconds }}
         run: |
-          cat > /tmp/prep.py <<'PY'
+          cat > /tmp/video.py <<'PY'
           import os, subprocess, sys
-          from PIL import Image, ImageOps
+          from PIL import Image, ImageOps, ImageFilter
+
+          W, H = {"widescreen": (1920, 1080), "vertical": (1080, 1920),
+                  "square": (1080, 1080)}[os.environ["ORIENTATION"]]
+          BG, KIND, FPS = os.environ["BACKGROUND"], os.environ["TRANSITION"], 15
 
           files = sorted(f for f in os.listdir("photos")
                          if f.lower().endswith((".jpg", ".jpeg", ".png")))
@@ -41,29 +71,61 @@ jobs:
           seconds = float(subprocess.check_output(
               ["ffprobe", "-v", "error", "-show_entries", "format=duration",
                "-of", "csv=p=0", "audio/voiceover.mp3"]))
-          os.makedirs("frames", exist_ok=True)
-          lines = []
-          for i, name in enumerate(files):
-              img = ImageOps.exif_transpose(Image.open(f"photos/{name}")).convert("RGB")
-              img = ImageOps.pad(img, (1920, 1080), color="black")
-              img.save(f"frames/{i:04d}.png")
-              lines += [f"file 'frames/{i:04d}.png'", f"duration {seconds / len(files):.3f}"]
-              print(name)
-          lines.append(f"file 'frames/{len(files) - 1:04d}.png'")
-          open("list.txt", "w").write("\n".join(lines) + "\n")
-          open("seconds.txt", "w").write(str(seconds))
-          PY
-          python /tmp/prep.py
+          seg = seconds / len(files)
+          fade = 0 if KIND == "none" else min(float(os.environ["FADE"]), seg / 2)
 
-      - name: Make video
-        run: |
-          ffmpeg -f concat -safe 0 -i list.txt -i audio/voiceover.mp3 \
-            -vf fps=10,format=yuv420p -c:v libx264 -tune stillimage \
-            -c:a aac -b:a 128k -movflags +faststart \
-            -t "$(cat seconds.txt)" slideshow.mp4
+          def load(i):
+              img = ImageOps.exif_transpose(Image.open("photos/" + files[i])).convert("RGB")
+              if BG == "crop":
+                  return ImageOps.fit(img, (W, H))
+              if BG == "black":
+                  return ImageOps.pad(img, (W, H), color="black")
+              back = ImageOps.fit(img, (W, H)).filter(ImageFilter.GaussianBlur(40))
+              front = ImageOps.contain(img, (W, H))
+              back.paste(front, ((W - front.width) // 2, (H - front.height) // 2))
+              return back
+
+          ff = subprocess.Popen(
+              ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+               "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", "audio/voiceover.mp3",
+               "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+               "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+               "-t", str(seconds), "slideshow.mp4"], stdin=subprocess.PIPE)
+
+          black = Image.new("RGB", (W, H))
+          cache, still = {}, (None, None)
+          def get(i):
+              if i not in cache:
+                  for old in [k for k in cache if k < i - 1]:
+                      del cache[old]
+                  cache[i] = load(i)
+                  print(files[i], flush=True)
+              return cache[i]
+
+          for k in range(int(seconds * FPS) + 1):
+              t = k / FPS
+              i = min(int(t / seg), len(files) - 1)
+              left = (i + 1) * seg - t
+              if fade and i < len(files) - 1 and left < fade:
+                  a = 1 - max(left, 0) / fade
+                  if KIND == "crossfade":
+                      data = Image.blend(get(i), get(i + 1), a).tobytes()
+                  elif a < 0.5:
+                      data = Image.blend(get(i), black, a * 2).tobytes()
+                  else:
+                      data = Image.blend(black, get(i + 1), a * 2 - 1).tobytes()
+              else:
+                  if still[0] != i:
+                      still = (i, get(i).tobytes())
+                  data = still[1]
+              ff.stdin.write(data)
+          ff.stdin.close()
+          if ff.wait():
+              sys.exit("ffmpeg failed")
+          PY
+          python /tmp/video.py
 
       - uses: actions/upload-artifact@v4
         with:
           name: slideshow
           path: slideshow.mp4
-

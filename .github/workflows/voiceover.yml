@@ -4,13 +4,62 @@ on:
   push:
     paths: [script.txt]
   workflow_dispatch:
+    inputs:
+      voice:
+        description: Voice
+        type: choice
+        default: af_heart
+        options:
+          - af_heart
+          - af_alloy
+          - af_aoede
+          - af_bella
+          - af_jessica
+          - af_kore
+          - af_nicole
+          - af_nova
+          - af_river
+          - af_sarah
+          - af_sky
+          - am_adam
+          - am_echo
+          - am_eric
+          - am_fenrir
+          - am_liam
+          - am_michael
+          - am_onyx
+          - am_puck
+          - am_santa
+          - bf_alice
+          - bf_emma
+          - bf_isabella
+          - bf_lily
+          - bm_daniel
+          - bm_fable
+          - bm_george
+          - bm_lewis
+      speed:
+        description: Speed
+        type: choice
+        default: "1.0"
+        options:
+          - "0.8"
+          - "0.9"
+          - "1.0"
+          - "1.1"
+          - "1.2"
+      script_file:
+        description: Text file to read
+        type: string
+        default: script.txt
 
 permissions:
   contents: read
 
 env:
-  VOICE: af_heart
-  SPEED: "1.0"
+  VOICE: ${{ inputs.voice || 'af_heart' }}
+  SPEED: ${{ inputs.speed || '1.0' }}
+  SCRIPT_FILE: ${{ inputs.script_file || 'script.txt' }}
 
 jobs:
   voice:
@@ -74,6 +123,21 @@ jobs:
                   for i, c in enumerate(out):
                       yield c, i == len(out) - 1
 
+          def fix(text):
+              """Swap in respellings from pronounce.txt (audio only)."""
+              if not os.path.exists("pronounce.txt"):
+                  return text
+              table = {}
+              with open("pronounce.txt", encoding="utf-8-sig") as f:
+                  for line in f:
+                      word, sep, sound = line.partition("=")
+                      if sep and word.strip() and sound.strip() and not line.startswith("#"):
+                          table[word.strip().lower()] = sound.strip()
+              if not table:
+                  return text
+              words = "|".join(map(re.escape, sorted(table, key=len, reverse=True)))
+              return re.sub(rf"(?<!\w)({words})(?!\w)", lambda m: table[m[0].lower()], text, flags=re.I)
+
           def main():
               from kokoro_onnx import Kokoro
               path = os.environ.get("SCRIPT_FILE", "script.txt")
@@ -91,7 +155,7 @@ jobs:
               with sf.SoundFile("voiceover.wav", "w", samplerate=24000,
                                 channels=1, subtype="PCM_16") as out:
                   for n, (text, end) in enumerate(parts, 1):
-                      audio, rate = kokoro.create(text, voice=voice, speed=speed, lang=lang)
+                      audio, rate = kokoro.create(fix(text), voice=voice, speed=speed, lang=lang)
                       assert rate == 24000 and len(audio) > 0, f"No audio for part {n}"
                       pause = np.zeros(int(rate * (0.6 if end else 0.2)), dtype=np.float32)
                       out.write(audio)

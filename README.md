@@ -44,8 +44,8 @@ With `scenes` timing, `01.jpg` appears during the first passage and `02.jpg` tak
 
 The goal is to run the complete production workflow offline with Python on Linux and other supported hardware. The quick start above uses the working GitHub Actions version, where rendering happens on a GitHub runner. Local installation and supported hardware will be documented as they’re verified.
 
-Workflow designed by **jimsteen911**.
+code designed by jimsteen911
 
 ## License
 
-VoiceStudio's original software is offered under the [PolyForm Noncommercial License 1.0.0](LICENSE). Copies previously released under [Apache License 2.0](https://github.com/jimsteen911/voicestudio-ios/blob/83a717092b786c919bd74b4c87d78f9e0e840e67/LICENSE) retain their existing license grants. Third-party components remain subject to their respective terms in [NOTICE.md](NOTICE.md).
+VoiceStudio's original software is offered under the PolyForm Noncommercial License 1.

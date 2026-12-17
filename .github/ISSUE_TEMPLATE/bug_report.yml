@@ -1,0 +1,33 @@
+name: Bug report
+description: Report a reproducible problem with Make voiceover or Make slideshow.
+title: "[Bug]: "
+body:
+  - type: dropdown
+    id: workflow
+    attributes:
+      label: Which workflow had the problem?
+      options:
+        - Make voiceover
+        - Make slideshow
+        - Both or unsure
+    validations:
+      required: true
+  - type: input
+    id: run
+    attributes:
+      label: Workflow run link
+      description: Paste the GitHub Actions run URL if it is accessible to maintainers.
+  - type: textarea
+    id: error
+    attributes:
+      label: What happened?
+      description: Include the failing step and exact error if available. Remove any private paths, scripts, media, or credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+      description: Include the relevant workflow settings or reproduction steps.
+    validations:
+      required: true

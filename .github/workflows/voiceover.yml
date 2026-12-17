@@ -48,6 +48,10 @@ on:
           - "1.0"
           - "1.1"
           - "1.2"
+      script_text:
+        description: Paste script text (optional; overrides text file)
+        type: string
+        default: ""
       script_file:
         description: Text file to read
         type: string
@@ -86,7 +90,7 @@ jobs:
       - name: Create voiceover
         run: |
           cat > /tmp/voice.py <<'PY'
-          import os, re, sys
+          import json, os, re, sys
           import numpy as np
           import soundfile as sf
 
@@ -138,14 +142,26 @@ jobs:
               words = "|".join(map(re.escape, sorted(table, key=len, reverse=True)))
               return re.sub(rf"(?<!\w)({words})(?!\w)", lambda m: table[m[0].lower()], text, flags=re.I)
 
+          def load_script(path):
+              # Read the dispatch payload directly: do not interpolate script text into shell code.
+              event_path = os.environ.get("GITHUB_EVENT_PATH")
+              if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and event_path:
+                  with open(event_path, encoding="utf-8") as f:
+                      inputs = json.load(f).get("inputs") or {}
+                  text = inputs.get("script_text") or ""
+                  if text.strip():
+                      return text
+              # Automatic push runs and blank manual text retain the existing file behavior.
+              with open(path, encoding="utf-8-sig") as f:
+                  return f.read()
+
           def main():
               from kokoro_onnx import Kokoro
               path = os.environ.get("SCRIPT_FILE", "script.txt")
               voice = os.environ.get("VOICE", "af_heart")
               speed = float(os.environ.get("SPEED", "1.0"))
               lang = "en-gb" if voice.startswith("b") else "en-us"
-              with open(path, encoding="utf-8-sig") as f:
-                  parts = list(chunks(f.read()))
+              parts = list(chunks(load_script(path)))
               if not parts:
                   sys.exit(f"ERROR: {path} has no words in it.")
               models = os.environ.get("MODEL_DIR", "models")

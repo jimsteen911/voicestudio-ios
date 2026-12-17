@@ -1,0 +1,113 @@
+name: Make voiceover
+
+on:
+  push:
+    paths: [script.txt]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VOICE: af_heart
+  SPEED: "1.0"
+
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Verify model files
+        run: sha256sum -c SHA256SUMS
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: |
+          pip install kokoro-onnx soundfile
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Create voiceover
+        run: |
+          cat > /tmp/voice.py <<'PY'
+          import os, re, sys
+          import numpy as np
+          import soundfile as sf
+
+          MAX_CHARS = 300  # small pieces so Kokoro never truncates
+
+          def split_long(sentence):
+              piece = ""
+              for word in sentence.split():
+                  if piece and len(piece) + len(word) + 1 > MAX_CHARS:
+                      yield piece
+                      piece = word
+                  else:
+                      piece = f"{piece} {word}".strip()
+              if piece:
+                  yield piece
+
+          def chunks(text):
+              """Yield (chunk, ends_paragraph)."""
+              for para in re.split(r"\n\s*\n", text):
+                  para = " ".join(para.split())
+                  if not re.search(r"\w", para):
+                      continue
+                  out, cur = [], ""
+                  for s in re.split(r'(?<=[.!?])\s+|(?<=[.!?]["”’)])\s+', para):
+                      for part in split_long(s):
+                          if cur and len(cur) + len(part) + 1 > MAX_CHARS:
+                              out.append(cur)
+                              cur = part
+                          else:
+                              cur = f"{cur} {part}".strip()
+                  if cur:
+                      out.append(cur)
+                  out = [c for c in out if re.search(r"\w", c)]
+                  for i, c in enumerate(out):
+                      yield c, i == len(out) - 1
+
+          def main():
+              from kokoro_onnx import Kokoro
+              path = os.environ.get("SCRIPT_FILE", "script.txt")
+              voice = os.environ.get("VOICE", "af_heart")
+              speed = float(os.environ.get("SPEED", "1.0"))
+              lang = "en-gb" if voice.startswith("b") else "en-us"
+              with open(path, encoding="utf-8-sig") as f:
+                  parts = list(chunks(f.read()))
+              if not parts:
+                  sys.exit(f"ERROR: {path} has no words in it.")
+              models = os.environ.get("MODEL_DIR", "models")
+              kokoro = Kokoro(f"{models}/kokoro-v1.0.int8.onnx",
+                              f"{models}/voices-v1.0.bin")
+              total = 0
+              with sf.SoundFile("voiceover.wav", "w", samplerate=24000,
+                                channels=1, subtype="PCM_16") as out:
+                  for n, (text, end) in enumerate(parts, 1):
+                      audio, rate = kokoro.create(text, voice=voice, speed=speed, lang=lang)
+                      assert rate == 24000 and len(audio) > 0, f"No audio for part {n}"
+                      pause = np.zeros(int(rate * (0.6 if end else 0.2)), dtype=np.float32)
+                      out.write(audio)
+                      out.write(pause)
+                      total += len(audio) + len(pause)
+                      print(f"Kokoro part {n}/{len(parts)}, {total/rate/60:.1f} min so far", flush=True)
+
+          if __name__ == "__main__":
+              main()
+          PY
+          python /tmp/voice.py
+
+      - name: Make MP3
+        run: ffmpeg -i voiceover.wav -b:a 96k voiceover.mp3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voiceover
+          path: voiceover.mp3

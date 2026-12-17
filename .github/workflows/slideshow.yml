@@ -19,10 +19,33 @@ on:
         default: crossfade
         options: [crossfade, fade-to-black, none]
       transition_seconds:
-        description: Transition length in seconds
+        description: Transition seconds
         type: choice
         default: "1.0"
         options: ["0.5", "1.0", "2.0"]
+      motion:
+        description: Slow zoom and pan
+        type: choice
+        default: "on"
+        options: ["on", "off"]
+      timing:
+        description: Photo timing
+        type: choice
+        default: equal
+        options: [equal, scenes]
+      captions:
+        description: Captions
+        type: choice
+        default: "off"
+        options: ["off", "on"]
+      music_file:
+        description: Music file, such as music.mp3 (blank = none)
+        type: string
+      music_volume:
+        description: Music volume
+        type: choice
+        default: low
+        options: [low, medium]
 
 permissions:
   contents: read
@@ -31,10 +54,11 @@ permissions:
 jobs:
   video:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          lfs: false
       - name: Get the latest voiceover
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,89 +66,171 @@ jobs:
           id=$(gh run list --workflow voiceover.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           test -n "$id" || { echo "No successful voiceover run found"; exit 1; }
           gh run download "$id" --name voiceover --dir audio
-
-      - name: Install tools
-        run: |
-          pip install pillow
+      - run: |
+          pip install pillow pillow-heif
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
-
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
       - name: Make video
         env:
           ORIENTATION: ${{ inputs.orientation }}
           BACKGROUND: ${{ inputs.background }}
           TRANSITION: ${{ inputs.transition }}
           FADE: ${{ inputs.transition_seconds }}
+          MOTION: ${{ inputs.motion }}
+          TIMING: ${{ inputs.timing }}
+          CAPTIONS: ${{ inputs.captions }}
+          MUSIC: ${{ inputs.music_file }}
+          VOLUME: ${{ inputs.music_volume }}
         run: |
           cat > /tmp/video.py <<'PY'
-          import os, subprocess, sys
-          from PIL import Image, ImageOps, ImageFilter
+          import json, os, subprocess, sys, textwrap
+          from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+          from pillow_heif import register_heif_opener
+          register_heif_opener()
 
+          env = os.environ
           W, H = {"widescreen": (1920, 1080), "vertical": (1080, 1920),
-                  "square": (1080, 1080)}[os.environ["ORIENTATION"]]
-          BG, KIND, FPS = os.environ["BACKGROUND"], os.environ["TRANSITION"], 15
-
-          files = sorted(f for f in os.listdir("photos")
-                         if f.lower().endswith((".jpg", ".jpeg", ".png")))
-          if not files:
-              sys.exit("No JPG or PNG files in the photos folder")
+                  "square": (1080, 1080)}[env["ORIENTATION"]]
+          BG, KIND, MOVE = env["BACKGROUND"], env["TRANSITION"], env["MOTION"] == "on"
+          FPS = 20
           seconds = float(subprocess.check_output(
               ["ffprobe", "-v", "error", "-show_entries", "format=duration",
                "-of", "csv=p=0", "audio/voiceover.mp3"]))
-          seg = seconds / len(files)
-          fade = 0 if KIND == "none" else min(float(os.environ["FADE"]), seg / 2)
 
-          def load(i):
-              img = ImageOps.exif_transpose(Image.open("photos/" + files[i])).convert("RGB")
-              if BG == "crop":
-                  return ImageOps.fit(img, (W, H))
-              if BG == "black":
-                  return ImageOps.pad(img, (W, H), color="black")
-              back = ImageOps.fit(img, (W, H)).filter(ImageFilter.GaussianBlur(40))
-              front = ImageOps.contain(img, (W, H))
-              back.paste(front, ((W - front.width) // 2, (H - front.height) // 2))
-              return back
+          segs = []
+          if env["TIMING"] == "scenes" or env["CAPTIONS"] == "on":
+              if not os.path.exists("audio/timing.json"):
+                  sys.exit("Run the new voiceover workflow first")
+              segs = json.load(open("audio/timing.json", encoding="utf-8"))
 
-          ff = subprocess.Popen(
-              ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
-               "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", "audio/voiceover.mp3",
-               "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-               "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
-               "-t", str(seconds), "slideshow.mp4"], stdin=subprocess.PIPE)
+          shots = []  # [file, start, end]
+          if env["TIMING"] == "scenes":
+              seen = set()
+              for s in segs:
+                  if s["shot"] and s["shot"] not in seen:
+                      seen.add(s["shot"])
+                      shots.append([s["photo"], s["start"] if shots else 0, seconds])
+              if not shots:
+                  sys.exit("Scenes timing needs [photo: name.jpg] lines in your text")
+              for a, b in zip(shots, shots[1:]):
+                  a[2] = b[1]
+          else:
+              files = sorted(f for f in os.listdir("photos")
+                             if f.lower().endswith((".jpg", ".jpeg", ".png", ".heic", ".heif")))
+              if not files:
+                  sys.exit("No photos in the photos folder")
+              step = seconds / len(files)
+              shots = [[f, i * step, (i + 1) * step] for i, f in enumerate(files)]
+          for name, _, _ in shots:
+              if not os.path.exists("photos/" + name):
+                  sys.exit(f"photos/{name} not found (names are case sensitive)")
 
-          black = Image.new("RGB", (W, H))
-          cache, still = {}, (None, None)
-          def get(i):
+          fades = [0 if KIND == "none" else
+                   min(float(env["FADE"]), (a[2] - a[1]) / 2, (b[2] - b[1]) / 2)
+                   for a, b in zip(shots, shots[1:])] + [0]
+
+          cache = {}
+          def base(i):
               if i not in cache:
                   for old in [k for k in cache if k < i - 1]:
                       del cache[old]
-                  cache[i] = load(i)
-                  print(files[i], flush=True)
+                  img = ImageOps.exif_transpose(Image.open("photos/" + shots[i][0])).convert("RGB")
+                  if BG == "crop":
+                      out = ImageOps.fit(img, (W, H))
+                  elif BG == "black":
+                      out = ImageOps.pad(img, (W, H), color="black")
+                  else:
+                      out = ImageOps.fit(img, (W, H)).filter(ImageFilter.GaussianBlur(40))
+                      front = ImageOps.contain(img, (W, H))
+                      out.paste(front, ((W - front.width) // 2, (H - front.height) // 2))
+                  cache[i] = out
+                  print(shots[i][0], flush=True)
               return cache[i]
 
-          for k in range(int(seconds * FPS) + 1):
+          def frame(i, t):
+              if not MOVE:
+                  return base(i)
+              lead = fades[i - 1] if i else 0
+              start, end = shots[i][1] - lead, shots[i][2]
+              p = min(max((t - start) / (end - start), 0), 1)
+              zoom = 1 + 0.08 * (p if i % 2 == 0 else 1 - p)
+              w, h = W / zoom, H / zoom
+              x = (W - w) * (p if i % 4 < 2 else 1 - p)
+              y = (H - h) / 2
+              return base(i).resize((W, H), Image.BILINEAR, box=(x, y, x + w, y + h))
+
+          caps = []  # [start, end, text]
+          if env["CAPTIONS"] == "on":
+              width = 70 if W > H else 38
+              for s in segs:
+                  lines = textwrap.wrap(s["text"], width)
+                  total, clock = sum(map(len, lines)), s["start"]
+                  for line in lines:
+                      end = clock + (s["end"] - s["start"]) * len(line) / total
+                      caps.append([clock, end, line])
+                      clock = end
+
+          font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                                    44 if W > H else 46)
+          def overlay(text):
+              layer = Image.new("RGBA", (W, 200))
+              d = ImageDraw.Draw(layer)
+              size = font.size
+              f = font
+              while d.textlength(text, font=f) > W - 60 and size > 20:
+                  size -= 2
+                  f = font.font_variant(size=size)
+              d.text((W / 2, 100), text, font=f, anchor="mm", fill="white",
+                     stroke_width=4, stroke_fill="black")
+              return layer
+
+          total_frames = int(seconds * FPS) + 1
+          cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                 "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", "audio/voiceover.mp3"]
+          music = env.get("MUSIC", "").strip()
+          if music:
+              if not os.path.exists(music):
+                  sys.exit(f"Music file {music} not found")
+              level = {"low": 0.1, "medium": 0.22}[env["VOLUME"]]
+              cmd += ["-stream_loop", "-1", "-i", music, "-filter_complex",
+                      f"[2:a]volume={level},afade=t=out:st={max(seconds - 3, 0)}:d=3[m];"
+                      "[1:a][m]amix=inputs=2:duration=first:normalize=0[a]",
+                      "-map", "0:v", "-map", "[a]"]
+          cmd += ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                  "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
+                  "-t", str(seconds), "slideshow.mp4"]
+          ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+
+          black = Image.new("RGB", (W, H))
+          i, c, shown, layer = 0, 0, None, None
+          for k in range(total_frames):
               t = k / FPS
-              i = min(int(t / seg), len(files) - 1)
-              left = (i + 1) * seg - t
-              if fade and i < len(files) - 1 and left < fade:
+              while i < len(shots) - 1 and t >= shots[i][2]:
+                  i += 1
+              img, fade, left = None, fades[i], shots[i][2] - t
+              if fade and left < fade:
                   a = 1 - max(left, 0) / fade
                   if KIND == "crossfade":
-                      data = Image.blend(get(i), get(i + 1), a).tobytes()
+                      img = Image.blend(frame(i, t), frame(i + 1, t), a)
                   elif a < 0.5:
-                      data = Image.blend(get(i), black, a * 2).tobytes()
+                      img = Image.blend(frame(i, t), black, a * 2)
                   else:
-                      data = Image.blend(black, get(i + 1), a * 2 - 1).tobytes()
-              else:
-                  if still[0] != i:
-                      still = (i, get(i).tobytes())
-                  data = still[1]
-              ff.stdin.write(data)
+                      img = Image.blend(black, frame(i + 1, t), a * 2 - 1)
+              if img is None:
+                  img = frame(i, t)
+              while c < len(caps) - 1 and t >= caps[c][1]:
+                  c += 1
+              if caps:
+                  if shown != c:
+                      shown, layer = c, overlay(caps[c][2])
+                  img = img.copy()
+                  img.paste(layer, (0, H - 260), layer)
+              ff.stdin.write(img.tobytes())
           ff.stdin.close()
           if ff.wait():
               sys.exit("ffmpeg failed")
           PY
           python /tmp/video.py
-
       - uses: actions/upload-artifact@v4
         with:
           name: slideshow

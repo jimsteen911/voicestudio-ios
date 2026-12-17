@@ -2,6 +2,10 @@
 
 **Turn a script and photos into a narrated video. No cloud AI subscription required.**
 
+![VoiceStudio workflow: script and photos become timed narration and scenes, then a captioned MP4.](voicestudio-workflow.png)
+
+[Run your first video](#make-your-first-video) · [Ask a question](https://github.com/jimsteen911/voicestudio-ios/discussions) · [Report a problem](https://github.com/jimsteen911/voicestudio-ios/issues/new?template=bug_report.yml)
+
 Choose how the script sounds and how the photos move. VoiceStudio synthesizes the narration, uses scene markers in your script to time the slideshow, and exports a finished MP4 with optional captions and background music.
 
 ## What you control
@@ -14,6 +18,8 @@ Choose how the script sounds and how the photos move. VoiceStudio synthesizes th
 | On-screen captions | Optional background music |
 
 ## Make your first video
+
+Use a copy of the repository you can edit and run workflows in. Files committed to a public repository are public, so use materials you are comfortable sharing.
 
 1. **Add your script and photos.** Save your script as `story.txt` and put the images in `photos/`. Use `[photo: filename.jpg]` before each scene you want a photo to follow. Match the filename exactly.
 2. **Make the voiceover.** In GitHub, open **Actions → Make voiceover → Run workflow**. Enter `story.txt` as the script file and choose your voice settings. Select `dialogue` if your script uses multiple speakers. Wait for the run to succeed.

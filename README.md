@@ -1,14 +1,41 @@
-# Voice Studio for iOS
+# VoiceStudio
 
-Offline Kokoro v1.0 files for Voice Studio 1.8.2. No app or signing material is included.
+**Turn a script and photos into a narrated video. No cloud AI subscription required.**
 
-In Files, expand the repository ZIP. In the installed app, tap **Choose ONNX and BIN files** and select both files from **models** together. Wait for **Kokoro files verified**.
+Choose how the script sounds and how the photos move. VoiceStudio synthesizes the narration, uses scene markers in your script to time the slideshow, and exports a finished MP4 with optional captions and background music.
 
-| File | Bytes |
-| --- | ---: |
-| kokoro-v1.0.int8.onnx | 92,361,271 |
-| voices-v1.0.bin | 28,214,398 |
+## What you control
 
-Run `sha256sum -c SHA256SUMS` from the repository root on Linux. Compare the hashes independently with the trusted app catalog.
+| Narration | Video |
+|---|---|
+| Voice, language, and speaking speed | Widescreen, vertical, or square format |
+| Separate voices for dialogue | Photo changes timed to the script |
+| Custom pronunciation for names and uncommon words | Pan and zoom, crossfades, or fade to black |
+| On-screen captions | Optional background music |
 
-[Apache 2.0](LICENSE) covers original public contributions. See [third-party notices](NOTICE.md) for the assets.
+## Make your first video
+
+1. **Add your script and photos.** Save your script as `story.txt` and put the images in `photos/`. Use `[photo: filename.jpg]` before each scene you want a photo to follow. Match the filename exactly.
+2. **Make the voiceover.** In GitHub, open **Actions → Make voiceover → Run workflow**. Enter `story.txt` as the script file and choose your voice settings. Select `dialogue` if your script uses multiple speakers. Wait for the run to succeed.
+3. **Make the video.** Open **Actions → Make slideshow → Run workflow**. Choose your aspect ratio and transition settings. Set photo timing to `scenes` to follow the script, or `equal` to display the photos in filename order for equal lengths of time. Turn captions on if you want them. Leave the music field blank for narration only.
+4. **Download the MP4.** After the run succeeds, open **Artifacts** on the run page and download **slideshow**. Unzip it to open `slideshow.mp4`.
+
+The slideshow uses the latest successful voiceover run. Finish one story before starting the voiceover for another.
+
+## How the script controls the photos
+
+```text
+[photo: 01.jpg]
+The workshop was quiet when the power went out.
+
+[photo: 02.jpg]
+Then the radio on the far bench started playing.
+```
+
+With `scenes` timing, `01.jpg` appears during the first passage and `02.jpg` takes over when the second begins. To change how a word is spoken, add an entry such as `Siobhan = shiv-awn` to `pronounce.txt`.
+
+## Offline production
+
+The goal is to run the complete production workflow offline with Python on Linux and other supported hardware. The quick start above uses the working GitHub Actions version, where rendering happens on a GitHub runner. Local installation and supported hardware will be documented as they’re verified.
+
+Workflow designed by **jimsteen911**. See [LICENSE](LICENSE) and [third-party notices](NOTICE.md) for license information.

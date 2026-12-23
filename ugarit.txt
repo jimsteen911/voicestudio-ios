@@ -1,5 +1,5 @@
-@NARRATOR = bm_daniel
-@READER = bm_george
+@NARRATOR = af_bella
+@READER = am_adam
 
 [photo: ane-7-012-Pot-Ras-Shamra-Louvre-AO19250-b.jpg]
 NARRATOR: On the first page of his report on the excavations at Ras Shamra, Claude Schaeffer describes the discovery of a burial chamber. It was found in March of nineteen twenty eight at Minet el Beida, a small natural harbor on the Syrian coast, about eight miles north of Latakia.
